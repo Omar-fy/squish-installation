@@ -1,161 +1,265 @@
 # SQUISH
-### A cooperative hand-controlled particle installation
 
-Built for a university interactive media module as a physical computing + AI prototype. This is a browser-based installation where 1 to 2 people use their bare hands to manipulate a field of particles in real time. No controllers, no touchscreen, just your hands in front of a webcam.
+A camera-based interactive installation built with p5.js and ml5.js. No controllers, no buttons, no instructions on screen. Your hands and body are the only input.
 
-The project grew out of research into embodied play theory (Huizinga, Caillois) and the idea that the body itself can be the interface. A separate museum-mode controller lets a curator tweak the physics live from their phone, and a local AI model (Ollama / llama3.2) watches the session and generates atmospheric one-line captions that appear on the installation screen.
+The project has two modes. The hand mode runs a particle field that responds to gesture. The body mode lets a performer conduct a song using full-body movement, with one hand controlling vocal distortion effects and the other controlling volume.
 
 ---
 
-## What it actually does
+## What it does
 
-A webcam feeds into ml5.js HandPose, which tracks 21 keypoints per hand at 30fps. Those keypoints drive a particle physics simulation running in p5.js. Depending on your hand shape, different forces apply to the particles around your palm.
+### Hand mode (`squish.html`)
 
-| Gesture | What happens |
+A field of particles drifts across the screen. When you raise your hands in front of the camera, the field responds to what your hands are doing.
+
+- **Fist** pulls particles toward your palm
+- **Open palm** creates a gentle orbit around your hand
+- **Fingers spread wide** explodes particles outward
+- **Two fingers up** acts as a focused gravity well
+- **Fast swipe** sends a shockwave through the field
+
+The field also classifies itself into four zones depending on what is happening: Stillness, Surge, Convergence, and Void. Each zone changes the physics and the colour of the field.
+
+When both hands are in frame, holding the same gesture at the same time triggers a combo event. There are seven combos total. Finding four of them unlocks body mode.
+
+### Body mode (`conductor.html`)
+
+A song plays. Your body conducts it.
+
+- **Left hand height** controls a vocal FX chain. Hand low equals dry signal. Hand raised above the shoulder introduces ring modulation and a two-band formant filter that gives the audio an alien, distorted quality. The particle field shifts from blue to green as the effect increases.
+- **Right hand height** controls the volume of the signal. Arm down equals muted. Arm raised to shoulder height equals full volume.
+- **Both hands together** override individual control. The average height of both wrists sets the master volume. Both hands low fades everything out. Both hands raised opens the full mix.
+- **Arm span** (the distance between wrists) controls the particle field. Wide arms scatter particles. Close arms cluster them.
+
+---
+
+## Tutorial
+
+The first time `squish.html` loads, it shows five tutorial cards. Each card stays on screen for four seconds and cannot be skipped. The cards cover what the field is, what each gesture does, and how combos work.
+
+After the cards finish, the screen asks you to place both hands in frame and hold them there for three seconds before the field activates.
+
+If no hands are detected for ten seconds during play, the tutorial restarts from the beginning automatically.
+
+---
+
+## Unlocking body mode
+
+Discover any four combos in hand mode. The combo counter appears at the bottom-right of the screen. Once four unique combos are found, a small body icon appears in the top-right corner. Hold either palm over the icon for five seconds to switch to body mode.
+
+---
+
+## File structure
+
+```
+project/
+  server.js          main Express server with WebSocket
+  public/
+    squish.html      hand pose particle field (open this first)
+    conductor.html   body pose conductor mode
+```
+
+---
+
+## Requirements
+
+- Node.js 18 or higher
+- A browser with WebRTC camera support (Chrome recommended)
+- A physical camera attached or built into the machine
+- For the QR upload feature in conductor mode: the machine and the phone must be on the same local network
+
+---
+
+## Installation
+
+```bash
+git clone https://github.com/yourname/squish.git
+cd squish
+npm install
+```
+
+If you want QR-based song uploads in conductor mode, also install multer:
+
+```bash
+npm install multer
+```
+
+---
+
+## Running the project
+
+```bash
+node server.js
+```
+
+Then open your browser and go to:
+
+```
+http://localhost:3000
+```
+
+This loads `squish.html` by default. To go directly to conductor mode:
+
+```
+http://localhost:3000/conductor
+```
+
+Allow camera access when the browser asks. The hand pose model loads within a few seconds on most machines. On a Raspberry Pi, allow up to fifteen seconds for the model to initialise.
+
+---
+
+## Adding the QR upload routes
+
+The conductor's QR tab lets a visitor scan a code with their phone and upload a song from their device over local WiFi. This requires four additional routes in `server.js`. Copy the following into your server file:
+
+```js
+const multer = require('multer');
+const os = require('os');
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 80 * 1024 * 1024 } });
+
+let uploadBuf = null;
+let sseClients = [];
+
+// Phone upload page
+app.get('/upload', (req, res) => {
+  res.send(`<!DOCTYPE html><html><head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { background:#05020f; display:flex; flex-direction:column;
+             align-items:center; justify-content:center; min-height:100vh;
+             font-family:monospace; color:#e8d5a3; gap:20px; padding:20px; }
+      input[type=file] { display:none; }
+      label { background:#e8d5a3; color:#05020f; padding:12px 24px; font-size:12px; cursor:pointer; }
+      #s { font-size:10px; color:#ffd250; }
+    </style></head>
+    <body>
+      <h2 style="font-size:14px;letter-spacing:2px">SQUISH CONDUCTOR</h2>
+      <p style="font-size:11px;color:#7a6030">select your song</p>
+      <label for="f">CHOOSE FILE</label>
+      <input type="file" id="f" accept="audio/*">
+      <div id="s"></div>
+      <script>
+        document.getElementById('f').addEventListener('change', async e => {
+          const file = e.target.files[0]; if (!file) return;
+          document.getElementById('s').textContent = 'UPLOADING ' + file.name + '...';
+          const fd = new FormData(); fd.append('audio', file);
+          const r = await fetch('/upload', { method: 'POST', body: fd });
+          document.getElementById('s').textContent = r.ok ? 'SENT' : 'ERROR';
+        });
+      <\/script>
+    </body></html>`);
+});
+
+// Receive uploaded file
+app.post('/upload', upload.single('audio'), (req, res) => {
+  uploadBuf = req.file.buffer;
+  res.json({ ok: true });
+  sseClients.forEach(c => c.write('data: ready\n\n'));
+  sseClients = sseClients.filter(c => !c.writableEnded);
+});
+
+// SSE stream the installation listens to
+app.get('/upload-events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  sseClients.push(res);
+  req.on('close', () => { sseClients = sseClients.filter(c => c !== res); });
+});
+
+// Installation fetches the file after SSE fires
+app.get('/upload-file', (req, res) => {
+  if (!uploadBuf) { res.status(404).end(); return; }
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.send(uploadBuf);
+});
+
+// Local IP for QR code URL
+app.get('/local-ip', (req, res) => {
+  const nets = os.networkInterfaces();
+  let ip = 'localhost';
+  for (const n of Object.values(nets).flat())
+    if (n.family === 'IPv4' && !n.internal) { ip = n.address; break; }
+  res.json({ ip });
+});
+```
+
+If you do not add these routes, the QR tab in conductor mode falls back gracefully and shows the URL as text. The file drop tab always works without any server changes.
+
+---
+
+## Running on Raspberry Pi
+
+The project runs on Raspberry Pi 4 with Raspberry Pi OS. A few things to be aware of:
+
+The ml5.js MoveNet model uses the SinglePose Lightning variant which is the lightest available. Even so, allow ten to fifteen seconds for initialisation on first load.
+
+Use Chromium. Firefox on Pi does not always support WebRTC in the way the hand pose model expects.
+
+The canvas is fixed at 640x480. Do not change this if you are targeting Pi.
+
+Keep the browser in a kiosk-style full-screen window to avoid memory pressure from other processes. A useful command for this:
+
+```bash
+chromium-browser --kiosk --disable-infobars http://localhost:3000
+```
+
+If the frame rate drops below 30fps, close other applications and make sure the Pi is not in power-saving mode.
+
+---
+
+## Controls summary
+
+### Hand mode
+
+| Gesture | Effect |
 |---|---|
-| Fist | Strong attract, particles compress inward like squeezing a stress ball |
-| Open palm | Gentle gravitational hold, particles orbit around your hand |
-| Fingers spread | Explosive repel, everything scatters |
-| Fast swipe | Palm velocity transfers as a shockwave through nearby particles |
+| Fist | Attracts particles |
+| Open palm | Orbits particles |
+| Spread fingers | Repels particles outward |
+| Two fingers up | Focused gravity pull |
+| Fast swipe | Shockwave through field |
+| Fist and fist together | SINGULARITY combo |
+| Open and open together | ORBIT combo |
+| Spread and spread together | NOVA combo |
+| Fist and open together | FEED combo |
+| Pull and pull together | TETHER combo |
 
-The score tracks how many particles both players are holding simultaneously. That is the cooperative element: two people working together can hold more than either can alone.
+### Body mode
+
+| Movement | Effect |
+|---|---|
+| Left hand raised | Adds ring modulation and formant distortion |
+| Left hand lowered | Returns to dry signal |
+| Right hand raised | Increases volume |
+| Right hand lowered | Mutes signal |
+| Both hands raised | Master volume up |
+| Both hands lowered | Master volume down |
+| Arms spread wide | Particles scatter |
+| Arms close together | Particles cluster |
 
 ---
 
 ## Tech stack
 
-- **p5.js** for the canvas and draw loop
-- **ml5.js v1** for real-time hand pose detection (MediaPipe Hands under the hood)
-- **Node.js + Express** as the installation server
-- **WebSocket (ws)** for live communication between display, controller, and server
-- **Ollama (llama3.2)** running locally as the AI narrator
-- **nginx** (optional) for production HTTPS deployment
+- p5.js 1.9.0 for rendering and the main draw loop
+- ml5.js 1.x with HandPose (MediaPipe) for gesture detection
+- ml5.js 1.x with BodyPose (MoveNet SinglePose Lightning) for body tracking
+- Web Audio API for all audio processing in conductor mode
+- Express with WebSocket for the server and controller interface
+- QRCode.js for QR code generation
 
 ---
 
-## Project structure
+## Theoretical background
 
-```
-squish-installation/
-├── server.js          Node + WebSocket server, Ollama integration
-├── package.json
-└── public/
-    ├── index.html     Installation display screen (the big screen)
-    └── control.html   Phone controller UI
-```
+SQUISH was developed as part of a practice-based research project exploring embodied interaction in gallery contexts. The work draws on Guy Debord's theory of the derive, Roger Caillois's categories of play (mimicry and ilinx), and Robin Livingstone's qualities of free play. The central argument is that the body should be structurally necessary to the interaction rather than decorative. Removing explicit instruction and placing the interface entirely in physical gesture is the formal expression of that argument.
 
 ---
 
-## Running it locally
+## Notes
 
-You need Node.js, Ollama, and a webcam.
+The project does not store any data. No images, video, or biometric information leaves the browser. The camera feed is used only for real-time pose detection and is never saved or transmitted.
 
-```bash
-# Clone the repo
-git clone https://github.com/Omar-fy/squish-installation.git
-cd squish-installation
-
-# Install dependencies
-npm install
-
-# Pull the AI model (only needed once)
-ollama pull llama3.2
-
-# Start Ollama in a separate terminal tab
-ollama serve
-
-# Start the server
-node server.js
-```
-
-The terminal will print two URLs:
-
-```
-Display:    http://localhost:3000
-Controller: http://YOUR_LOCAL_IP:3000/control
-```
-
-Open the display URL on the installation screen (Chrome works best for camera access). Open the controller URL on your phone while connected to the same WiFi.
-
-The AI narrator is optional. If Ollama is not running, everything else still works fine.
-
----
-
-## Phone controller
-
-The controller at `/control` lets you adjust the physics in real time without touching the installation screen. Changes push to the display instantly over WebSocket.
-
-Parameters you can control:
-
-- Particle count and size
-- Gravity (can be set negative for particles that float up)
-- Friction and bounce
-- Palm influence radius
-- Attract and repel strength
-- Motion trail toggle
-
-There is also a **Generate Narration** button that manually triggers the AI to react to whatever is currently happening in the field.
-
----
-
-## Deploying with nginx
-
-For a real installation where the display and controller need to be accessible from different devices or over the internet, you need HTTPS (the camera API requires it on non-localhost origins).
-
-Install nginx and certbot, point your domain at your machine, then use this nginx config:
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name yourdomain.com;
-
-    ssl_certificate     /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
-
-    location / {
-        proxy_pass         http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header   Upgrade $http_upgrade;
-        proxy_set_header   Connection "upgrade";
-        proxy_set_header   Host $host;
-        proxy_read_timeout 3600s;
-    }
-}
-```
-
-The single location block handles both HTTP and WebSocket upgrade traffic, which is what the display and controller both need.
-
----
-
-## AI narrator
-
-The server watches the live field state (how many hands are active, what gestures they are doing, how many particles are being held, average particle speed) and calls llama3.2 every 6 seconds when the field is active. The model is prompted to generate a single atmospheric caption of no more than 9 words. Something like:
-
-> two hands pulling the same field apart
-
-> everything scatters and reconvenes
-
-> the field remembers the shape of your grip
-
-These appear as fading text at the bottom of the installation canvas. The idea is that the AI is not controlling the visuals directly but narrating what it observes, adding a layer of poetic interpretation to the physical interaction.
-
----
-
-## Context and theory
-
-This project sits within a broader body of work looking at cooperative embodied play in installation contexts. The cooperative scoring mechanic (shared hold count rather than individual scores) is intentionally designed to avoid competition, drawing on Caillois's distinction between agonistic and mimetic play. The absence of instructions on the display screen is also deliberate: gesture discovery through exploration is more interesting than following a legend.
-
-The AI narrator extends work done on a parallel installation called Echoing Shadows, which uses TF.js hand tracking and a three-chapter narrative arc to create a longer-form cooperative experience. SQUISH is the stress-ball prototype: lighter, faster to set up, more immediately legible.
-
----
-
-## Known issues and limitations
-
-- ml5 HandPose works best in good even lighting with hands clearly visible against a contrasting background
-- Two hands max from a single webcam (MediaPipe limitation at this input size)
-- Ollama must be running separately before starting the server if you want the narrator active
-- Camera access requires HTTPS in production (localhost is the only exception)
-
----
-
-*Made as part of a semester 2 interactive media project. University of Southampton, 2025.*
+There are no ads, no analytics, and no third-party data collection of any kind.
