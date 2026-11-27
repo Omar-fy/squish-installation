@@ -4,6 +4,8 @@ A camera-based interactive installation built with p5.js and ml5.js. No controll
 
 The project has two modes. The hand mode runs a particle field that responds to gesture. The body mode lets a performer conduct a song using full-body movement, with one hand controlling vocal distortion effects and the other controlling volume.
 
+Presentation slides (with demo videos): https://canva.link/ff18rlq4h96li5b
+
 ---
 
 ## What it does
@@ -262,4 +264,4 @@ SQUISH was developed as part of a practice-based research project exploring embo
 
 The project does not store any data. No images, video, or biometric information leaves the browser. The camera feed is used only for real-time pose detection and is never saved or transmitted.
 
-There are no ads, no analytics, and no third-party data collection of any kind.
+There are no analytics or third-party data collection of any kind.
